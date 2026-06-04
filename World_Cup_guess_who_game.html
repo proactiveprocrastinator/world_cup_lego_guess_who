@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lego Football Guess Who!</title>
+    <!-- Google Font resembling WC26 typography -->
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;700;900&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        wc: {
+                            dark: '#0F0F0F',
+                            green: '#ccff00',
+                            pink: '#ff0055',
+                            purple: '#5d00ff',
+                            blue: '#0044ff',
+                            light: '#f4f4f4'
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['"Outfit"', 'sans-serif'], // WC 2026 geometric vibe
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Modern, bold 2026 branding styles */
+        .wc-shape {
+            border-radius: 2.5rem;
+        }
+        .wc-button {
+            transition: transform 0.15s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.15s;
+        }
+        .wc-button:hover {
+            transform: scale(1.02);
+        }
+        .wc-button:active {
+            transform: scale(0.98);
+        }
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.98);
+            backdrop-filter: blur(10px);
+        }
+    </style>
+</head>
+<body class="bg-wc-dark min-h-screen text-gray-900 selection:bg-wc-green selection:text-black font-sans bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHZpZXdCb3g9IjAgMCA0MCA0MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48Y2lyY2xlIGN4PSIyMCIgY3k9IjIwIiByPSIxIiBmaWxsPSIjMzMzIi8+PC9zdmc+')]">
+
+    <div id="app" class="max-w-6xl mx-auto p-4 md:p-8">
+        <!-- Dynamic content will be injected here -->
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Game Data & State
+        const players = [
+            { id: 1, name: "Lionel Messi", accepted: ["messi", "lionelmessi", "lmessi"], hint: "Argentina" },
+            { id: 2, name: "Cristiano Ronaldo", accepted: ["ronaldo", "cristianoronaldo", "cr7"], hint: "Portugal" },
+            { id: 3, name: "Kylian Mbappé", accepted: ["mbappe", "kylianmbappe", "mbappé"], hint: "France" },
+            { id: 4, name: "Erling Haaland", accepted: ["haaland", "erlinghaaland"], hint: "Norway" },
+            { id: 5, name: "Neymar Jr", accepted: ["neymar", "neymarjr"], hint: "Brazil" },
+            { id: 6, name: "Kevin De Bruyne", accepted: ["debruyne", "kevindebruyne", "kdb"], hint: "Belgium" },
+            { id: 7, name: "Mohamed Salah", accepted: ["salah", "mohamedsalah", "mosalah"], hint: "Egypt" },
+            { id: 8, name: "Jude Bellingham", accepted: ["bellingham", "judebellingham"], hint: "England" },
+            { id: 9, name: "Vinícius Júnior", accepted: ["vinicius", "viniciusjr", "vinijr", "viniciusjunior"], hint: "Brazil" },
+            { id: 10, name: "Harry Kane", accepted: ["kane", "harrykane"], hint: "England" },
+            { id: 11, name: "Robert Lewandowski", accepted: ["lewandowski", "robertlewandowski", "lewa"], hint: "Poland" },
+            { id: 12, name: "Luka Modrić", accepted: ["modric", "lukamodric", "modrić"], hint: "Croatia" },
+            { id: 13, name: "Virgil van Dijk", accepted: ["vandijk", "virgilvandijk", "vvd"], hint: "Netherlands" },
+            { id: 14, name: "Antoine Griezmann", accepted: ["griezmann", "antoinegriezmann"], hint: "France" },
+            { id: 15, name: "Son Heung-min", accepted: ["son", "sonheungmin", "heungminson", "sonny"], hint: "South Korea" }
+        ];
+
+        let state = {
+            view: 'loading', // 'loading', 'welcome', 'game', 'results', 'leaderboard'
+            guesses: {},
+            currentUser: null,
+            currentScore: 0,
+            hasPlayed: false,
+            isReviewing: false
+        };
+
+        let leaderboardData = [];
+        const appDiv = document.getElementById('app');
+
+        // Firebase variables
+        let app, auth, db, userId, appId;
+
+        // Levenshtein distance for fuzzy matching typos
+        function levenshtein(a, b) {
+            if (a.length === 0) return b.length;
+            if (b.length === 0) return a.length;
+            const matrix = [];
+            for (let i = 0; i <= b.length; i++) { matrix[i] = [i]; }
+            for (let j = 0; j <= a.length; j++) { matrix[0][j] = j; }
+            for (let i = 1; i <= b.length; i++) {
+                for (let j = 1; j <= a.length; j++) {
+                    if (b.charAt(i - 1) === a.charAt(j - 1)) {
+                        matrix[i][j] = matrix[i - 1][j - 1];
+                    } else {
+                        matrix[i][j] = Math.min(
+                            matrix[i - 1][j - 1] + 1, // substitution
+                            Math.min(matrix[i][j - 1] + 1, // insertion
+                            matrix[i - 1][j] + 1) // deletion
+                        );
+                    }
+                }
+            }
+            return matrix[b.length][a.length];
+        }
+
+        // Helper: Generate generic Lego SVG
+        const generateLegoSVG = (number) => `
+            <svg viewBox="0 0 100 100" class="w-32 h-32 mx-auto drop-shadow-md">
+                <rect x="35" y="10" width="30" height="15" rx="2" fill="#FFD700" stroke="#000" stroke-width="2"/>
+                <rect x="20" y="20" width="60" height="65" rx="15" fill="#FFD700" stroke="#000" stroke-width="2"/>
+                <circle cx="35" cy="45" r="4" fill="#000" />
+                <circle cx="65" cy="45" r="4" fill="#000" />
+                <path d="M 35 65 Q 50 80 65 65" stroke="#000" stroke-width="3" fill="none" stroke-linecap="round"/>
+                <text x="50" y="95" font-size="14" text-anchor="middle" font-weight="bold" fill="#666">Player ${number}</text>
+            </svg>
+        `;
+
+        // Render functions
+        function render() {
+            if (state.view === 'loading') {
+                appDiv.innerHTML = `<div class="flex h-[60vh] items-center justify-center text-3xl font-black text-wc-green uppercase tracking-widest animate-pulse drop-shadow-lg">Loading Game...</div>`;
+            } else if (state.view === 'welcome') {
+                renderWelcome();
+            } else if (state.view === 'game') {
+                renderGame();
+            } else if (state.view === 'results') {
+                renderResults();
+            } else if (state.view === 'leaderboard') {
+                renderLeaderboard();
+            }
+        }
+
+        function renderWelcome() {
+            appDiv.innerHTML = `
+                <div class="max-w-3xl mx-auto glass-panel wc-shape p-8 md:p-12 text-center shadow-2xl mt-10 border-4 border-wc-dark relative overflow-hidden">
+                    <div class="absolute -top-20 -left-20 w-64 h-64 bg-wc-pink rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-pulse"></div>
+                    <div class="absolute -bottom-20 -right-20 w-64 h-64 bg-wc-purple rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-pulse" style="animation-delay: 2s;"></div>
+
+                    <div class="mb-8 inline-flex flex-col items-center z-10">
+                        <div class="relative inline-block">
+                            <h1 class="text-5xl md:text-7xl font-black text-wc-dark tracking-tighter leading-none mb-1 z-10 relative">WORLD CUP</h1>
+                            <div class="absolute -top-2 -right-16 md:-top-4 md:-right-24 bg-wc-green text-black font-bold px-4 py-1 rounded-full transform rotate-[15deg] text-sm md:text-lg border-2 border-black uppercase tracking-wider shadow-sm z-20">Lego Ed.</div>
+                        </div>
+                        <h1 class="text-5xl md:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-r from-wc-pink to-wc-purple tracking-tighter leading-none mt-1">GUESS WHO</h1>
+                    </div>
+                    
+                    <div class="bg-wc-light wc-shape p-6 md:p-8 border-2 border-wc-dark mb-8 relative z-10">
+                        <p class="text-2xl font-black mb-4 uppercase tracking-wide text-wc-dark">How to Play</p>
+                        <ul class="text-left space-y-4 text-lg font-bold text-gray-700">
+                            <li class="flex items-center gap-4"><span class="text-3xl bg-white p-2 rounded-full border-2 border-gray-200">⚽</span> Identify 15 football legends in Lego form.</li>
+                            <li class="flex items-center gap-4"><span class="text-3xl bg-white p-2 rounded-full border-2 border-gray-200">🧠</span> Use the visual cues and country hints.</li>
+                            <li class="flex items-center gap-4"><span class="text-3xl bg-white p-2 rounded-full border-2 border-gray-200">⚡</span> Type their names to score points.</li>
+                            <li class="flex items-center gap-4"><span class="text-3xl bg-white p-2 rounded-full border-2 border-gray-200">🎯</span> You only get one shot. Make it count!</li>
+                        </ul>
+                    </div>
+
+                    <div class="bg-wc-dark wc-shape p-6 border-4 border-wc-green mb-8 relative z-10 transform -rotate-1 shadow-[0_0_20px_rgba(204,255,0,0.2)]">
+                        <div class="flex items-center justify-center gap-3 mb-2">
+                            <span class="text-3xl">🎁</span>
+                            <h3 class="text-2xl font-black uppercase tracking-widest text-wc-green">The Prize</h3>
+                            <span class="text-3xl">🏆</span>
+                        </div>
+                        <p class="text-lg font-bold text-gray-200 leading-snug px-2">
+                            The <span class="text-wc-pink font-black text-xl uppercase tracking-wider">Top 5</span> players with the highest scores will receive one of the Lego football legends as a prize following the completion of the world cup!
+                        </p>
+                    </div>
+
+                    <div class="mb-8 text-left relative z-10">
+                        <label class="block text-xl font-black mb-3 uppercase tracking-wide px-4 text-wc-dark" for="username">Enter your first and last name:</label>
+                        <input type="text" id="username" class="w-full text-2xl p-5 border-4 border-wc-dark rounded-full bg-white focus:outline-none focus:border-wc-blue focus:ring-4 focus:ring-wc-blue/20 transition-all font-bold placeholder-gray-300" placeholder="e.g. John Smith" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" onkeypress="if(event.key === 'Enter') window.loginUser()">
+                        <p id="login-error" class="text-wc-pink font-black mt-3 hidden px-4 uppercase tracking-wide">Please enter your name!</p>
+                    </div>
+
+                    <button onclick="window.loginUser()" class="wc-button relative z-10 w-full py-5 bg-wc-green text-wc-dark text-3xl font-black rounded-full border-4 border-wc-dark uppercase tracking-wider shadow-[0_8px_0_rgb(10,10,10)] hover:translate-y-1 hover:shadow-[0_4px_0_rgb(10,10,10)] active:translate-y-2 active:shadow-none">
+                        Enter Game
+                    </button>
+
+                    <button onclick="window.viewLeaderboard()" class="wc-button relative z-10 w-full py-4 mt-6 bg-transparent text-wc-dark text-xl font-bold rounded-full border-4 border-wc-dark hover:bg-gray-100 uppercase tracking-wider">
+                        View Leaderboard
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderGame() {
+            let cardsHTML = players.map((player, index) => `
+                <div class="glass-panel border-4 border-wc-dark wc-shape p-6 flex flex-col items-center gap-6 relative overflow-hidden group">
+                    <div class="absolute top-0 right-0 bg-wc-dark text-wc-green font-black text-2xl w-16 h-16 flex items-center justify-center rounded-bl-[2rem] border-b-4 border-l-4 border-wc-dark z-10">
+                        ${index + 1}
+                    </div>
+                    
+                    <div class="w-full flex justify-center bg-wc-light wc-shape border-2 border-gray-200 p-6 mt-2">
+                        ${generateLegoSVG(index + 1)}
+                    </div>
+                    
+                    <div class="w-full flex flex-col space-y-3">
+                        <div class="flex justify-between items-end px-2">
+                            <label class="font-black text-xl uppercase tracking-wide text-wc-dark">Identity?</label>
+                            <span class="text-xs font-bold text-wc-blue uppercase bg-wc-blue/10 px-3 py-1 rounded-full border border-wc-blue/20">${player.hint}</span>
+                        </div>
+                        <input type="text" 
+                            id="guess-${player.id}" 
+                            value="${state.guesses[player.id] || ''}"
+                            oninput="window.updateGuess(${player.id}, this.value)"
+                            class="w-full text-xl p-4 border-4 border-wc-dark rounded-full bg-white focus:outline-none focus:border-wc-pink focus:ring-4 focus:ring-wc-pink/20 transition-all font-bold text-center"
+                            placeholder="Player name..."
+                            autocomplete="off"
+                            autocorrect="off"
+                            spellcheck="false"
+                            autocapitalize="words"
+                        >
+                    </div>
+                </div>
+            `).join('');
+
+            appDiv.innerHTML = `
+                <div class="mb-8 flex flex-col md:flex-row justify-between items-center bg-wc-dark text-white p-6 rounded-[3rem] border-4 border-transparent gap-4">
+                    <h2 class="text-3xl font-black tracking-wider uppercase"><span class="text-wc-green">Identify</span> The Stars</h2>
+                    <div class="flex gap-4 items-center">
+                        <h2 class="text-xl font-bold uppercase">Player: <span class="text-wc-pink">${state.currentUser}</span></h2>
+                        <span class="text-sm font-black bg-white text-wc-dark px-3 py-1 rounded-full uppercase">${players.length} Total</span>
+                    </div>
+                </div>
+                
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 mb-12">
+                    ${cardsHTML}
+                </div>
+
+                <div class="fixed bottom-0 left-0 right-0 p-6 bg-wc-dark/95 backdrop-blur-md border-t-4 border-wc-dark flex justify-center z-50">
+                    <button id="submit-btn" onclick="window.finishGame()" class="wc-button max-w-2xl w-full py-5 bg-wc-green text-wc-dark text-2xl font-black rounded-full border-4 border-wc-dark uppercase tracking-widest shadow-[0_0_20px_rgba(204,255,0,0.3)] hover:shadow-[0_0_30px_rgba(204,255,0,0.5)]">
+                        Submit Answers
+                    </button>
+                </div>
+                <div class="h-32"></div>
+            `;
+        }
+
+        function renderResults() {
+            let resultsHTML = players.map(player => {
+                const userGuessRaw = state.guesses[player.id] || "";
+                
+                const normalizedGuess = userGuessRaw.toLowerCase().replace(/[^a-z]/g, '');
+                let isCorrect = false;
+
+                // Fuzzy matching using Levenshtein distance
+                for (const accepted of player.accepted) {
+                    const distance = levenshtein(normalizedGuess, accepted);
+                    // Allow 1 typo for short names, up to 3 for long names
+                    const maxDistance = accepted.length > 7 ? 3 : (accepted.length > 4 ? 2 : 1);
+                    
+                    if (distance <= maxDistance) {
+                        isCorrect = true;
+                        break;
+                    }
+                }
+
+                return `
+                    <div class="glass-panel border-4 ${isCorrect ? 'border-wc-green' : 'border-wc-pink'} wc-shape p-4 flex flex-col md:flex-row items-center gap-6 relative overflow-hidden">
+                        <div class="absolute top-0 right-0 w-2 h-full ${isCorrect ? 'bg-wc-green' : 'bg-wc-pink'}"></div>
+                        <div class="w-24 h-24 bg-wc-light rounded-full border-2 border-wc-dark p-2 flex-shrink-0 flex items-center justify-center">
+                             ${generateLegoSVG(player.id)}
+                        </div>
+                        <div class="flex-grow w-full text-center md:text-left pr-4">
+                            <h3 class="text-2xl font-black uppercase tracking-wide mb-1 text-wc-dark">${player.name}</h3>
+                            <p class="text-gray-500 font-bold mb-2 uppercase text-sm">Your guess: <span class="text-wc-dark text-base">${userGuessRaw || '---'}</span></p>
+                            ${!isCorrect ? `<span class="inline-block text-sm font-black bg-wc-pink text-white px-4 py-1 rounded-full uppercase tracking-wider">Miss</span>` : `<span class="inline-block text-sm font-black bg-wc-green text-wc-dark px-4 py-1 rounded-full uppercase tracking-wider">Goal!</span>`}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            let message = "";
+            if (state.currentScore === players.length) message = "FLAWLESS VICTORY 🏆";
+            else if (state.currentScore >= 10) message = "WORLD CLASS ⚽";
+            else message = "GOOD EFFORT 🧱";
+
+            if (state.isReviewing) {
+                message = "SCORE LOCKED 🔒";
+            }
+
+            appDiv.innerHTML = `
+                <div class="max-w-4xl mx-auto mt-4">
+                    <div class="glass-panel border-4 border-wc-dark wc-shape p-10 text-center mb-12">
+                        <h2 class="text-2xl md:text-4xl font-black uppercase tracking-widest text-gray-400 mb-2">${state.isReviewing ? 'Your Locked Answers' : 'Match Report'}</h2>
+                        <h1 class="text-4xl md:text-5xl font-black uppercase text-wc-dark mb-8 break-words">${state.currentUser}</h1>
+                        
+                        <div class="flex justify-center items-end gap-4 mb-8">
+                            <div class="text-8xl md:text-9xl font-black text-transparent bg-clip-text bg-gradient-to-r from-wc-pink to-wc-purple leading-none">${state.currentScore}</div>
+                            <div class="text-4xl md:text-5xl font-black text-gray-300 mb-2 md:mb-4">/ ${players.length}</div>
+                        </div>
+                        
+                        <p class="text-2xl md:text-3xl font-black text-wc-dark uppercase tracking-wide bg-wc-green inline-block px-8 py-3 rounded-full border-4 border-wc-dark transform -rotate-2">${message}</p>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12">
+                        ${resultsHTML}
+                    </div>
+
+                    <button onclick="window.viewLeaderboard()" class="wc-button block w-full max-w-2xl mx-auto py-5 bg-wc-dark text-white text-2xl font-black rounded-full border-4 border-wc-dark uppercase tracking-widest shadow-2xl hover:bg-black">
+                        Back to Leaderboard
+                    </button>
+                    <div class="h-12"></div>
+                </div>
+            `;
+            window.scrollTo(0,0);
+        }
+
+        function renderLeaderboard() {
+            let rows = leaderboardData.map((entry, index) => {
+                let rankStyle = '';
+                if (index === 0) rankStyle = 'bg-wc-green text-wc-dark border-wc-dark';
+                else if (index === 1) rankStyle = 'bg-gray-200 text-wc-dark border-wc-dark';
+                else if (index === 2) rankStyle = 'bg-[#FFAB40] text-wc-dark border-wc-dark'; // Bronze
+                else rankStyle = 'bg-wc-light text-gray-500 border-transparent';
+
+                const isCurrentUser = entry.userId === userId;
+
+                return `
+                    <div class="flex items-center justify-between p-5 mb-4 border-4 ${isCurrentUser ? 'border-wc-blue bg-blue-50' : 'border-wc-dark glass-panel'} rounded-full ${isCurrentUser ? 'shadow-[0_0_15px_rgba(0,68,255,0.3)]' : ''} transition-all hover:scale-[1.01]">
+                        <div class="flex items-center gap-4 md:gap-6">
+                            <div class="w-12 h-12 flex-shrink-0 flex items-center justify-center rounded-full border-4 font-black text-xl ${rankStyle}">
+                                ${index + 1}
+                            </div>
+                            <div class="text-xl md:text-2xl font-black uppercase tracking-wide truncate max-w-[140px] sm:max-w-xs md:max-w-md text-wc-dark">
+                                ${entry.name} 
+                                ${isCurrentUser ? '<span class="text-xs font-black text-white bg-wc-blue px-2 py-1 rounded-full ml-2 align-middle">YOU</span>' : ''}
+                            </div>
+                        </div>
+                        <div class="text-3xl font-black pr-2 md:pr-4 text-wc-dark">${entry.score}<span class="text-sm text-gray-400 ml-1">PTS</span></div>
+                    </div>
+                `;
+            }).join('');
+
+            if (leaderboardData.length === 0) {
+                rows = `<div class="p-10 text-center glass-panel border-4 border-wc-dark wc-shape text-2xl font-black text-gray-400 uppercase tracking-widest">No Players Yet</div>`;
+            }
+
+            const returningUserBanner = state.hasPlayed ? `
+                <div class="bg-wc-green wc-shape p-4 mb-8 border-4 border-wc-dark shadow-[0_4px_0_rgb(10,10,10)] text-center">
+                    <h3 class="text-xl md:text-2xl font-black text-wc-dark uppercase tracking-wide">Welcome back, ${state.currentUser}!</h3>
+                    <p class="text-wc-dark font-bold text-lg mt-1">You have already completed the game. Your score is locked in!</p>
+                </div>
+            ` : '';
+
+            const actionButton = state.hasPlayed 
+                ? `<button onclick="window.reviewAnswers()" class="wc-button block w-full py-5 bg-wc-blue text-white text-2xl font-black rounded-full border-4 border-wc-dark uppercase tracking-widest shadow-[0_8px_0_rgb(10,10,10)] hover:translate-y-1 hover:shadow-[0_4px_0_rgb(10,10,10)] active:translate-y-2 active:shadow-none">
+                    Review Your Answers
+                   </button>`
+                : `<button onclick="window.goHome()" class="wc-button block w-full py-5 bg-white text-wc-dark text-2xl font-black rounded-full border-4 border-wc-dark uppercase tracking-widest hover:bg-gray-100 shadow-[0_8px_0_rgb(10,10,10)] hover:translate-y-1 hover:shadow-[0_4px_0_rgb(10,10,10)] active:translate-y-2 active:shadow-none">
+                    Back to Start
+                   </button>`;
+
+            appDiv.innerHTML = `
+                <div class="max-w-3xl mx-auto mt-10">
+                    <div class="text-center mb-12 relative">
+                        <h2 class="text-6xl md:text-8xl font-black tracking-tighter text-transparent bg-clip-text bg-gradient-to-br from-wc-pink via-wc-purple to-wc-blue uppercase">Standings</h2>
+                        <div class="absolute -top-4 right-0 md:right-10 bg-wc-green text-wc-dark font-black px-6 py-2 rounded-full border-4 border-wc-dark transform rotate-6 shadow-sm">GLOBAL</div>
+                    </div>
+
+                    ${returningUserBanner}
+
+                    <div class="mb-12">
+                        ${rows}
+                    </div>
+
+                    ${actionButton}
+                    <div class="h-12"></div>
+                </div>
+            `;
+        }
+
+        // Actions Exposed to Window for HTML
+        window.loginUser = () => {
+            const usernameInput = document.getElementById('username').value.trim();
+            const errorEl = document.getElementById('login-error');
+            
+            if (!usernameInput) {
+                errorEl.textContent = "Please enter your first and last name!";
+                errorEl.classList.remove('hidden');
+                return;
+            }
+
+            state.currentUser = usernameInput;
+            state.guesses = {};
+            state.view = 'game';
+            render();
+            window.scrollTo(0,0);
+        }
+
+        window.updateGuess = (id, value) => {
+            state.guesses[id] = value;
+        }
+
+        window.finishGame = async () => {
+            const btn = document.getElementById('submit-btn');
+            if (btn) {
+                btn.textContent = "SAVING...";
+                btn.disabled = true;
+                btn.classList.add('opacity-75');
+            }
+
+            let score = 0;
+            players.forEach(player => {
+                const userGuessRaw = state.guesses[player.id] || "";
+                const normalizedGuess = userGuessRaw.toLowerCase().replace(/[^a-z]/g, '');
+                let isCorrect = false;
+
+                for (const accepted of player.accepted) {
+                    const distance = levenshtein(normalizedGuess, accepted);
+                    const maxDistance = accepted.length > 7 ? 3 : (accepted.length > 4 ? 2 : 1);
+                    if (distance <= maxDistance) {
+                        isCorrect = true;
+                        break;
+                    }
+                }
+                if (isCorrect) score++;
+            });
+
+            state.currentScore = score;
+            state.hasPlayed = true;
+            state.isReviewing = false;
+
+            try {
+                // Save private detailed game data
+                const userRef = doc(db, 'artifacts', appId, 'users', userId, 'gameData', 'result');
+                await setDoc(userRef, {
+                    name: state.currentUser,
+                    score: state.currentScore,
+                    guesses: state.guesses
+                });
+
+                // Save public leaderboard summary
+                const lbRef = doc(db, 'artifacts', appId, 'public', 'data', 'leaderboard', userId);
+                await setDoc(lbRef, {
+                    name: state.currentUser,
+                    score: state.currentScore,
+                    timestamp: Date.now(),
+                    userId: userId
+                });
+            } catch (e) {
+                console.error("Error saving score:", e);
+            }
+
+            state.view = 'results';
+            render();
+            window.scrollTo(0,0);
+        }
+
+        window.viewLeaderboard = () => {
+            state.view = 'leaderboard';
+            render();
+            window.scrollTo(0,0);
+        }
+
+        window.reviewAnswers = () => {
+            state.view = 'results';
+            state.isReviewing = true;
+            render();
+            window.scrollTo(0,0);
+        }
+
+        window.goHome = () => {
+            state.view = 'welcome';
+            render();
+            window.scrollTo(0,0);
+        }
+
+        // Initialize Firebase & App
+        async function initApp() {
+            try {
+                appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+                const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+                
+                app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                const token = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+                if (token) {
+                    await signInWithCustomToken(auth, token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                userId = auth.currentUser.uid;
+
+                // Check if user has already played this session before
+                const userRef = doc(db, 'artifacts', appId, 'users', userId, 'gameData', 'result');
+                const userDoc = await getDoc(userRef);
+                
+                if (userDoc.exists()) {
+                    const data = userDoc.data();
+                    state.hasPlayed = true;
+                    state.isReviewing = true;
+                    state.currentUser = data.name;
+                    state.currentScore = data.score;
+                    state.guesses = data.guesses || {};
+                    // Returning users get dropped right into the leaderboard
+                    state.view = 'leaderboard';
+                } else {
+                    state.view = 'welcome';
+                }
+
+                // Setup realtime sync for the global leaderboard
+                const lbCol = collection(db, 'artifacts', appId, 'public', 'data', 'leaderboard');
+                onSnapshot(lbCol, (snapshot) => {
+                    leaderboardData = [];
+                    snapshot.forEach(doc => {
+                        leaderboardData.push(doc.data());
+                    });
+                    
+                    // Sort descending by score, then ascending by time achieved
+                    leaderboardData.sort((a, b) => b.score - a.score || a.timestamp - b.timestamp);
+                    
+                    if (state.view === 'leaderboard') render();
+                }, (error) => {
+                    console.error("Leaderboard fetch error:", error);
+                });
+
+                render();
+            } catch (error) {
+                console.error("Initialization failed:", error);
+                state.view = 'welcome';
+                render();
+            }
+        }
+
+        // Start everything up
+        initApp();
+    </script>
+</body>
+</html>
